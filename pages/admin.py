@@ -158,10 +158,6 @@ def _section(title: str, icon_name: str = "") -> None:
     )
 
 
-def _make_csv(df: pd.DataFrame) -> bytes:
-    return df.to_csv(index=False).encode("utf-8-sig")
-
-
 # ── Preparación ───────────────────────────────────────────────────────────────
 
 def _prep(df: pd.DataFrame) -> pd.DataFrame:
@@ -264,7 +260,8 @@ def _section_map(envios: pd.DataFrame, instituciones: pd.DataFrame) -> None:
         render_choropleth(envios, instituciones)
 
 
-def _section_stats(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None:
+def _section_stats(envios: pd.DataFrame, isotopes: pd.DataFrame) -> None:
+    """`envios` viene con las columnas de despliegue de dl.merge_envios_display."""
     _section("Estadísticas", "bar-chart")
 
     if envios.empty:
@@ -275,14 +272,12 @@ def _section_stats(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
 
     with col_a:
         dest_counts = (
-            envios.merge(instituciones[["institucion_id","nombre"]], left_on="destino_id",
-                         right_on="institucion_id", how="left")
-            .groupby("nombre").size().reset_index(name="n")
+            envios.groupby("destino").size().reset_index(name="n")
             .sort_values("n", ascending=True).tail(10)
         )
         if not dest_counts.empty:
             fig = go.Figure(go.Bar(
-                x=dest_counts["n"], y=dest_counts["nombre"],
+                x=dest_counts["n"], y=dest_counts["destino"],
                 orientation="h",
                 marker=dict(
                     color=PASTEL_CHART[:len(dest_counts)],
@@ -302,10 +297,9 @@ def _section_stats(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
             st.plotly_chart(fig, use_container_width=True)
 
     with col_b:
-        iso_counts = envios.groupby("isotopo_id").size().reset_index(name="n")
-        iso_counts = iso_counts.merge(isotopes[["isotope_id","symbol"]], left_on="isotopo_id",
-                                       right_on="isotope_id", how="left")
-        iso_counts["symbol"] = iso_counts["symbol"].fillna("Otro")
+        con_iso = envios.dropna(subset=["isotopo_id"]).copy()
+        con_iso["symbol"] = con_iso["symbol"].fillna("Otro")
+        iso_counts = con_iso.groupby("symbol").size().reset_index(name="n")
         if not iso_counts.empty:
             fig = go.Figure(go.Pie(
                 labels=iso_counts["symbol"], values=iso_counts["n"],
@@ -335,8 +329,7 @@ def _section_stats(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
         freq_map = {"Diaria": "D", "Semanal": "W", "Mensual": "ME"}
 
         if not isotopes.empty:
-            merged_ts = envios.merge(isotopes[["isotope_id","symbol"]], left_on="isotopo_id",
-                                      right_on="isotope_id", how="left")
+            merged_ts = envios.copy()
             merged_ts["symbol"] = merged_ts["symbol"].fillna("Otro")
             ts_iso = (merged_ts.set_index("fecha")
                       .groupby([pd.Grouper(freq=freq_map[freq_label]), "symbol"])
@@ -364,19 +357,16 @@ def _section_stats(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
                 st.plotly_chart(fig, use_container_width=True)
 
 
-def _section_feed(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None:
+def _section_feed(envios: pd.DataFrame) -> None:
+    """`envios` viene con las columnas de despliegue de dl.merge_envios_display."""
     _section("Últimas entregas", "clock")
 
     if envios.empty:
         st.info("Sin entregas registradas aún.")
         return
 
-    recent = envios.sort_values("llegada_dt", ascending=False).head(8)
-    recent = recent.merge(instituciones[["institucion_id","nombre"]].rename(columns={"nombre":"destino"}),
-                           left_on="destino_id", right_on="institucion_id", how="left")
-    recent = recent.merge(isotopes[["isotope_id","symbol","color_hex"]],
-                           left_on="isotopo_id", right_on="isotope_id", how="left")
-    recent["symbol"] = recent["symbol"].fillna(recent.get("isotopo_texto","")).fillna("—")
+    recent = envios.sort_values("llegada_dt", ascending=False).head(8).copy()
+    recent["symbol"] = recent["radiofarmaco"].fillna("—")
     recent["color_hex"] = recent["color_hex"].fillna("#90CDF4")
 
     for _, row in recent.iterrows():
@@ -404,7 +394,8 @@ def _section_feed(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: p
         )
 
 
-def _section_table(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None:
+def _section_table(envios: pd.DataFrame) -> None:
+    """`envios` viene con las columnas de despliegue de dl.merge_envios_display."""
     _section("Registro completo", "file")
 
     if envios.empty:
@@ -429,11 +420,7 @@ def _section_table(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
     if fecha_hasta and "llegada_dt" in filtered.columns:
         filtered = filtered[filtered["llegada_dt"].dt.date <= fecha_hasta]
 
-    display = (filtered
-        .merge(instituciones[["institucion_id","nombre"]].rename(columns={"nombre":"destino"}),
-               left_on="destino_id", right_on="institucion_id", how="left")
-        .merge(isotopes[["isotope_id","symbol"]], left_on="isotopo_id", right_on="isotope_id", how="left"))
-    display["radiofarmaco"] = display["symbol"].fillna(display.get("isotopo_texto",""))
+    display = filtered.copy()
     display["llegada"] = (display["llegada_dt"].dt.tz_convert("America/Santiago").dt.strftime("%d/%m/%Y %H:%M")
                           if "llegada_dt" in display.columns else "")
 
@@ -445,7 +432,8 @@ def _section_table(envios: pd.DataFrame, instituciones: pd.DataFrame, isotopes: 
 
     col_dl, col_upd = st.columns([2, 1])
     with col_dl:
-        st.download_button("Descargar CSV", data=_make_csv(display[cols]),
+        st.download_button("Descargar CSV",
+                           data=display[cols].to_csv(index=False).encode("utf-8-sig"),
                            file_name=f"radiofarmacos_{datetime.date.today()}.csv", mime="text/csv")
     with col_upd:
         with st.popover("Cambiar estado"):
@@ -530,7 +518,7 @@ def _section_pendientes(instituciones_admin: pd.DataFrame) -> None:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
-def render(ctx: dict | None = None) -> None:
+def render() -> None:
     _header()
 
     with st.spinner("Cargando datos…"):
@@ -540,12 +528,14 @@ def render(ctx: dict | None = None) -> None:
         isotopes          = dl.load_isotopes()
 
     envios = _prep(envios_raw.copy())
+    # Un solo merge de despliegue para stats, feed y tabla (antes: 3 merges repetidos)
+    envios_display = dl.merge_envios_display(envios, instituciones, isotopes)
 
     pendientes = int((instituciones_adm["aprobada"] == False).sum()) if not instituciones_adm.empty else 0
 
     _section_kpis(envios, pendientes)
     _section_map(envios, instituciones)
-    _section_stats(envios, instituciones, isotopes)
-    _section_feed(envios, instituciones, isotopes)
-    _section_table(envios, instituciones, isotopes)
+    _section_stats(envios_display, isotopes)
+    _section_feed(envios_display)
+    _section_table(envios_display)
     _section_pendientes(instituciones_adm)

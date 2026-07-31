@@ -29,6 +29,7 @@ def _get_users() -> dict[str, dict]:
                 "password_sha256": str(item.get("password_sha256", "")).strip().lower(),
                 "name": str(item.get("name", username)),
                 "role": str(item.get("role", "")),
+                "auth_email": str(item.get("auth_email", "")).strip().lower(),
             }
     return users
 
@@ -50,6 +51,9 @@ def is_admin_logged_in() -> bool:
 
 def admin_logout() -> None:
     st.session_state.pop(_SESSION_KEY, None)
+    # Cerrar también la sesión Supabase Auth de este admin.
+    import data_loader as _dl
+    _dl.admin_sign_out()
 
 
 def require_admin_login() -> bool:
@@ -78,8 +82,15 @@ def require_admin_login() -> bool:
         normalized = username.strip().lower()
         user_cfg = users.get(normalized)
         if user_cfg and _verify(password, user_cfg):
-            st.session_state[_SESSION_KEY] = normalized
-            st.rerun()
+            # Sesión Supabase Auth real: en modo final (admin_via_service_role
+            # = false) es la que habilita las acciones de admin vía RLS.
+            import data_loader as _dl
+            ok, msg = _dl.admin_sign_in(user_cfg.get("auth_email"), password)
+            if ok:
+                st.session_state[_SESSION_KEY] = normalized
+                st.rerun()
+            else:
+                st.error(f"No se pudo iniciar la sesión de administrador: {msg}")
         else:
             st.error("Usuario o contraseña incorrectos.")
 

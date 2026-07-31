@@ -9,3 +9,7 @@ font = "sans serif"
 [server]
 headless = true
 maxUploadSize = 5
+
+[secrets]
+# Los secretos viven fuera de Dropbox a propósito (no sincronizar credenciales).
+files = ["/home/bastin/.config/cchen/radiofarmacia.secrets.toml"]

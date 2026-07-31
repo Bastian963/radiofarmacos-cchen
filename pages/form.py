@@ -5,7 +5,6 @@ Diseño con paleta pastel CCHEN 360.
 from __future__ import annotations
 
 import datetime
-import uuid
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,6 +19,12 @@ BLUE_SOFT = "#EBF8FF"
 TEAL      = "#2C7A6A"
 GRAY      = "#4A5568"
 LOGO_PATH = Path(__file__).parent.parent / "assets" / "logo.png"
+
+# Opciones centinela de los selectbox (no son labels de catálogo)
+PLACEHOLDER_INST  = "— Selecciona hospital / clínica —"
+OPCION_NUEVA_INST = "＋ Agregar nueva institución"
+PLACEHOLDER_ISO   = "— Selecciona radiofármaco —"
+OPCION_OTRO_ISO   = "Otro (especificar)"
 
 
 def _now_cl() -> datetime.datetime:
@@ -79,16 +84,23 @@ def _progress_bar(step: int) -> None:
     )
 
 
-def _card_start(color: str = "#EBF8FF", border: str = "#BEE3F8") -> None:
-    st.markdown(
-        f"<div style='background:{color};border:1.5px solid {border};"
-        f"border-radius:16px;padding:16px 14px 4px;margin-bottom:12px'>",
-        unsafe_allow_html=True,
-    )
+def _reset_form() -> None:
+    """Limpia todas las claves del formulario (rf_form_* y rf_ni_*)."""
+    for key in [k for k in st.session_state
+                if k.startswith("rf_form_") or k.startswith("rf_ni_")]:
+        del st.session_state[key]
 
 
-def _card_end() -> None:
-    st.markdown("</div>", unsafe_allow_html=True)
+def _validar_paso2(destino_sel: str, nueva_inst_id: int | None, lote_numero: str) -> list[str]:
+    """Validación del paso 2; pura para poder testearla sin Streamlit."""
+    errs: list[str] = []
+    if destino_sel == PLACEHOLDER_INST:
+        errs.append("Selecciona la institución destino.")
+    if destino_sel == OPCION_NUEVA_INST and not nueva_inst_id:
+        errs.append("Agrega la institución antes de continuar.")
+    if not lote_numero:
+        errs.append("El número de lote es requerido.")
+    return errs
 
 
 def _section_label(icon: str, text: str) -> None:
@@ -113,7 +125,8 @@ def _confirmation_screen(envio: dict, instituciones_df, isotopes_df) -> None:
         if not row.empty:
             isotopo_label = row.iloc[0]["symbol"]
 
-    ref = str(envio.get("uuid_display") or envio.get("uuid", ""))[:8].upper()
+    # uuid generado por la BD (consultable); fallback a envio_id si no vino.
+    ref = str(envio.get("uuid") or "")[:8].upper() or str(envio.get("envio_id") or "S/N")
 
     st.markdown(
         f"<div style='text-align:center;padding:24px 0 8px'>"
@@ -155,8 +168,7 @@ def _confirmation_screen(envio: dict, instituciones_df, isotopes_df) -> None:
     )
 
     if st.button("Registrar otra entrega", use_container_width=True):
-        for key in [k for k in st.session_state if k.startswith("rf_form_") or k.startswith("rf_ni_")]:
-            del st.session_state[key]
+        _reset_form()
         st.session_state.pop("rf_submitted_envio", None)
         st.rerun()
 
@@ -219,20 +231,14 @@ def render() -> None:
     elif step == 2:
         _section_label("", "¿Qué y adónde?")
 
-        # Institución destino
-        inst_opts = ["— Selecciona hospital / clínica —"]
-        inst_map: dict[str, int] = {}
-        if not instituciones_df.empty:
-            for _, row in instituciones_df.iterrows():
-                lbl = f"{row['nombre']} ({row.get('region','')})" if row.get("region") else row["nombre"]
-                inst_opts.append(lbl)
-                inst_map[lbl] = int(row["institucion_id"])
-        inst_opts.append("＋ Agregar nueva institución")
+        # Institución destino (labels e ids salen de data_loader: una sola fuente)
+        inst_labels, _ = dl.opciones_instituciones(instituciones_df)
+        inst_opts = [PLACEHOLDER_INST, *inst_labels, OPCION_NUEVA_INST]
 
         destino_sel = st.selectbox("Institución destino *", inst_opts, key="rf_form_destino_sel")
 
         nueva_inst_id: int | None = st.session_state.get("rf_form_nueva_inst_id")
-        if destino_sel == "＋ Agregar nueva institución":
+        if destino_sel == OPCION_NUEVA_INST:
             with st.expander("Datos de la nueva institución", expanded=True):
                 ni_nombre = st.text_input("Nombre completo *", key="rf_ni_nombre")
                 ni_ciudad = st.text_input("Ciudad", key="rf_ni_ciudad")
@@ -263,20 +269,12 @@ def render() -> None:
             if nueva_inst_id:
                 st.info(f"Se usará: {st.session_state.get('rf_form_nueva_inst_nombre','')}")
 
-        # Isótopo
-        iso_opts = ["— Selecciona radiofármaco —"]
-        iso_map: dict[str, int] = {}
-        if not isotopes_df.empty:
-            for _, row in isotopes_df.iterrows():
-                lbl = row["symbol"]
-                if row.get("nombre_completo"):
-                    lbl += f" — {row['nombre_completo']}"
-                iso_opts.append(lbl)
-                iso_map[lbl] = int(row["isotope_id"])
-        iso_opts.append("Otro (especificar)")
+        # Isótopo (labels e ids salen de data_loader: una sola fuente)
+        iso_labels, _ = dl.opciones_isotopos(isotopes_df)
+        iso_opts = [PLACEHOLDER_ISO, *iso_labels, OPCION_OTRO_ISO]
 
         isotopo_sel = st.selectbox("Radiofármaco (opcional)", iso_opts, key="rf_form_isotopo_sel")
-        if isotopo_sel == "Otro (especificar)":
+        if isotopo_sel == OPCION_OTRO_ISO:
             st.text_input("Especifica el radiofármaco", key="rf_form_isotopo_otro")
 
         st.text_input(
@@ -326,13 +324,7 @@ def render() -> None:
         with col_next:
             if st.button("Continuar", use_container_width=True, type="primary"):
                 lote_numero = st.session_state.get("rf_form_lote", "").strip()
-                errs = []
-                if destino_sel == "— Selecciona hospital / clínica —":
-                    errs.append("Selecciona la institución destino.")
-                if destino_sel == "＋ Agregar nueva institución" and not nueva_inst_id:
-                    errs.append("Agrega la institución antes de continuar.")
-                if not lote_numero:
-                    errs.append("El número de lote es requerido.")
+                errs = _validar_paso2(destino_sel, nueva_inst_id, lote_numero)
                 if errs:
                     for e in errs:
                         st.error(e)
@@ -416,27 +408,18 @@ def render() -> None:
                 if not cchen.empty:
                     origen_id = int(cchen.iloc[0]["institucion_id"])
 
+            # Mismos mapeos label→id que el paso 2 (misma función = mismo formato)
             destino_sel2 = st.session_state.get("rf_form_destino_sel", "")
-            inst_map2: dict[str, int] = {}
-            if not instituciones_df2.empty:
-                for _, row in instituciones_df2.iterrows():
-                    lbl = f"{row['nombre']} ({row.get('region','')})" if row.get("region") else row["nombre"]
-                    inst_map2[lbl] = int(row["institucion_id"])
+            _, inst_map2 = dl.opciones_instituciones(instituciones_df2)
             final_destino = (st.session_state.get("rf_form_nueva_inst_id")
-                             if destino_sel2 == "＋ Agregar nueva institución"
+                             if destino_sel2 == OPCION_NUEVA_INST
                              else inst_map2.get(destino_sel2))
 
             isotopo_sel2 = st.session_state.get("rf_form_isotopo_sel", "")
-            iso_map2: dict[str, int] = {}
-            if not isotopes_df.empty:
-                for _, row in isotopes_df.iterrows():
-                    lbl = row["symbol"]
-                    if row.get("nombre_completo"):
-                        lbl += f" — {row['nombre_completo']}"
-                    iso_map2[lbl] = int(row["isotope_id"])
+            _, iso_map2 = dl.opciones_isotopos(isotopes_df)
             isotopo_id2    = iso_map2.get(isotopo_sel2)
             isotopo_texto2 = (st.session_state.get("rf_form_isotopo_otro")
-                              if isotopo_sel2 == "Otro (especificar)" else None)
+                              if isotopo_sel2 == OPCION_OTRO_ISO else None)
 
             payload = {
                 "nombre_conductor":      st.session_state.get("rf_conductor_nombre") or None,
@@ -458,15 +441,15 @@ def render() -> None:
 
             with st.spinner("Guardando…"):
                 try:
-                    # Generar UUID client-side para el comprobante (el server genera el suyo propio)
-                    uuid_display = str(uuid.uuid4())
-                    dl.insert_envio(payload)
+                    # El comprobante sale del registro real que devuelve la BD,
+                    # para que RF-xxxxxxxx sí sea consultable después.
+                    creado = dl.insert_envio(payload)
+                    for k in ("uuid", "envio_id"):
+                        if k in creado:
+                            payload[k] = creado[k]
                     # Limpiar formulario pero conservar nombre y institución del conductor
-                    for key in [k for k in st.session_state
-                                if k.startswith("rf_form_") or k.startswith("rf_ni_")]:
-                        del st.session_state[key]
+                    _reset_form()
                     st.session_state.pop("rf_step", None)
-                    payload["uuid_display"] = uuid_display
                     st.session_state["rf_submitted_envio"] = payload
                     st.rerun()
                 except Exception as e:

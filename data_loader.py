@@ -2,9 +2,17 @@
 Capa de acceso a datos para la app de seguimiento de radiofarmacos CCHEN.
 Sigue el mismo patrón que Dashboard/data_loader.py: Supabase con secrets.toml,
 fallback a env vars, paginación por bloques de 1000 filas.
+
+Contrato de errores:
+- Lecturas (load_*): nunca lanzan; ante error devuelven DataFrame vacío y loguean.
+- Escrituras (insert_*/update_*/aprobar_*): lanzan RuntimeError; el caller decide la UI.
+
+Este módulo también es dueño del mapeo dominio→UI (labels de selectbox ↔ ids) y
+de los merges de despliegue, para que ese join viva en un solo lugar.
 """
 import logging
 import os
+import uuid as _uuid
 from functools import lru_cache
 
 import pandas as pd
@@ -13,6 +21,12 @@ import streamlit as st
 _log = logging.getLogger(__name__)
 
 PAGE_SIZE = 1000
+
+# Clave de session_state donde vive el cliente Supabase autenticado del admin.
+# Es POR SESIÓN a propósito: _client()/_service_client() son singletons de
+# proceso (lru_cache) compartidos entre todas las sesiones de Streamlit, así
+# que autenticarlos filtraría el token de un admin a los demás usuarios.
+_ADMIN_CLIENT_KEY = "rf_admin_supabase_client"
 
 try:
     from supabase import create_client
@@ -61,10 +75,88 @@ def _service_client():
         return None
 
 
+# ─── Sesión admin (Supabase Auth) ─────────────────────────────────────────────
+
+def _admin_via_service_role() -> bool:
+    """Modo transicional: True = acciones admin vía service_role (pre-migración).
+
+    Pasar a False tras aplicar Database/migrate_auth_admins.sql y correr
+    Database/provision_auth_admins.py. En False, las acciones admin usan la
+    sesión Supabase Auth del usuario y RLS es el enforcement real.
+    """
+    try:
+        val = st.secrets["supabase"].get("admin_via_service_role")
+        if val is not None:
+            return bool(val)
+    except Exception:
+        pass
+    return os.getenv("RF_ADMIN_VIA_SERVICE_ROLE", "true").strip().lower() != "false"
+
+
+def admin_sign_in(auth_email: str | None, password: str) -> tuple[bool, str]:
+    """Inicia sesión Supabase Auth para el admin y la guarda en la sesión.
+
+    En modo transicional el fallo no es bloqueante (la cuenta puede no existir
+    aún); en modo final, sin sesión Auth no hay acciones de admin.
+    """
+    transitional = _admin_via_service_role()
+    if not auth_email:
+        msg = "Usuario sin auth_email configurado en secretos."
+        return (True, msg) if transitional else (False, msg)
+
+    url, key = _get_creds(service_role=False)
+    if not create_client or not url or not key:
+        msg = "Supabase no disponible para iniciar sesión."
+        return (True, msg) if transitional else (False, msg)
+
+    try:
+        cli = create_client(url, key)  # cliente propio de ESTA sesión
+        cli.auth.sign_in_with_password({"email": auth_email, "password": password})
+        st.session_state[_ADMIN_CLIENT_KEY] = cli
+        return True, ""
+    except Exception as e:
+        _log.warning("Sign-in Supabase Auth falló para %s: %s", auth_email, e)
+        st.session_state.pop(_ADMIN_CLIENT_KEY, None)
+        msg = "Credenciales no válidas en Supabase Auth."
+        return (True, msg) if transitional else (False, msg)
+
+
+def admin_sign_out() -> None:
+    cli = st.session_state.pop(_ADMIN_CLIENT_KEY, None)
+    if cli is not None:
+        try:
+            cli.auth.sign_out()
+        except Exception:
+            pass
+
+
+def _admin_client():
+    """Cliente para acciones de admin.
+
+    Transicional: service_role (comportamiento histórico, bypass RLS).
+    Final: el cliente autenticado de la sesión; si el token expiró intenta
+    refresh y, si no se puede, invalida la sesión para forzar re-login.
+    """
+    if _admin_via_service_role():
+        return _service_client()
+
+    cli = st.session_state.get(_ADMIN_CLIENT_KEY)
+    if cli is None:
+        raise RuntimeError("Sesión de administrador no iniciada. Vuelve a ingresar.")
+    try:
+        session = cli.auth.get_session()  # refresca solo si expiró
+        if session is None:
+            raise RuntimeError("expirada")
+    except Exception:
+        st.session_state.pop(_ADMIN_CLIENT_KEY, None)
+        raise RuntimeError("Sesión de administrador expirada. Vuelve a ingresar.")
+    return cli
+
+
 # ─── Fetch paginado ───────────────────────────────────────────────────────────
 
-def _fetch(table: str, order_by: str, use_service_role: bool = False) -> pd.DataFrame:
-    cli = _service_client() if use_service_role else _client()
+def _fetch(table: str, order_by: str, use_admin: bool = False, desc: bool = False) -> pd.DataFrame:
+    cli = _admin_client() if use_admin else _client()
     if cli is None:
         raise RuntimeError("Supabase no disponible. Configura secrets.toml.")
 
@@ -74,7 +166,7 @@ def _fetch(table: str, order_by: str, use_service_role: bool = False) -> pd.Data
         resp = (
             cli.table(table)
             .select("*")
-            .order(order_by)
+            .order(order_by, desc=desc)
             .range(start, start + PAGE_SIZE - 1)
             .execute()
         )
@@ -114,18 +206,9 @@ def load_instituciones_aprobadas() -> pd.DataFrame:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def load_instituciones_admin() -> pd.DataFrame:
-    """Todas las instituciones incluyendo pendientes (service_role)."""
+    """Todas las instituciones incluyendo pendientes (solo admin)."""
     try:
-        cli = _service_client()
-        if cli is None:
-            raise RuntimeError("Service role no disponible")
-        resp = (
-            cli.table("rf_instituciones")
-            .select("*")
-            .order("created_at", desc=True)
-            .execute()
-        )
-        return pd.DataFrame(resp.data or [])
+        return _fetch("rf_instituciones", "created_at", use_admin=True, desc=True)
     except Exception as e:
         _log.warning("Error cargando instituciones admin: %s", e)
         return pd.DataFrame()
@@ -133,9 +216,9 @@ def load_instituciones_admin() -> pd.DataFrame:
 
 @st.cache_data(ttl=60, show_spinner=False)
 def load_envios() -> pd.DataFrame:
-    """Todos los envíos (service_role, solo admin)."""
+    """Todos los envíos (solo admin)."""
     try:
-        return _fetch("rf_envios", "llegada_dt", use_service_role=True)
+        return _fetch("rf_envios", "llegada_dt", use_admin=True)
     except Exception as e:
         _log.warning("Error cargando rf_envios: %s", e)
         return pd.DataFrame()
@@ -144,34 +227,64 @@ def load_envios() -> pd.DataFrame:
 # ─── Escritura ────────────────────────────────────────────────────────────────
 
 def insert_envio(data: dict) -> dict:
-    """Inserta un envío via service_role (server-side; nunca expuesto al browser).
+    """Inserta un envío desde el formulario público (anon + RLS).
 
-    Usar service_role evita la complejidad de RLS para escrituras del formulario.
+    El uuid del comprobante se genera aquí y VIAJA EN EL INSERT (queda
+    almacenado, así RF-xxxxxxxx sí es consultable después). Es necesario
+    porque anon no puede leer rf_envios: un INSERT con RETURNING fallaría
+    por RLS (el 42501 histórico), así que se inserta con returning=minimal.
     """
-    cli = _service_client()
+    if _admin_via_service_role():
+        cli = _service_client()
+        if cli is None:
+            raise RuntimeError("Supabase no disponible.")
+        resp = cli.table("rf_envios").insert(data).execute()
+        return resp.data[0] if resp.data else {"ok": True}
+
+    cli = _client()
     if cli is None:
         raise RuntimeError("Supabase no disponible.")
-    resp = cli.table("rf_envios").insert(data).execute()
-    return resp.data[0] if resp.data else {"ok": True}
+    data = dict(data)
+    data.setdefault("uuid", str(_uuid.uuid4()))
+    cli.table("rf_envios").insert(data, returning="minimal").execute()
+    return {"uuid": data["uuid"]}
 
 
 def insert_institucion_nueva(data: dict) -> dict:
-    """Inserta institución propuesta por conductor via service_role (server-side)."""
-    cli = _service_client()
+    """Inserta institución propuesta por conductor (formulario público).
+
+    En modo final va por la RPC rf_proponer_institucion (SECURITY DEFINER):
+    anon no puede leer filas no aprobadas, así que un INSERT directo no
+    podría devolver el institucion_id que el formulario necesita como FK.
+    """
+    if _admin_via_service_role():
+        cli = _service_client()
+        if cli is None:
+            raise RuntimeError("Supabase no disponible.")
+        data.setdefault("aprobada", False)
+        data.setdefault("es_origen", False)
+        resp = cli.table("rf_instituciones").insert(data).execute()
+        load_instituciones_aprobadas.clear()
+        return resp.data[0] if resp.data else {"ok": True}
+
+    cli = _client()
     if cli is None:
         raise RuntimeError("Supabase no disponible.")
-    data.setdefault("aprobada", False)
-    data.setdefault("es_origen", False)
-    resp = cli.table("rf_instituciones").insert(data).execute()
+    resp = cli.rpc("rf_proponer_institucion", {
+        "p_nombre": data.get("nombre"),
+        "p_tipo": data.get("tipo") or "hospital",
+        "p_region": data.get("region"),
+        "p_ciudad": data.get("ciudad"),
+    }).execute()
     load_instituciones_aprobadas.clear()
-    return resp.data[0] if resp.data else {"ok": True}
+    return {"institucion_id": resp.data}
 
 
 def aprobar_institucion(institucion_id: int, lat: float | None = None, lon: float | None = None) -> None:
-    """Admin aprueba una institución pendiente (service_role)."""
-    cli = _service_client()
+    """Admin aprueba una institución pendiente."""
+    cli = _admin_client()
     if cli is None:
-        raise RuntimeError("Service role no disponible.")
+        raise RuntimeError("Cliente admin no disponible.")
     payload: dict = {"aprobada": True}
     if lat is not None:
         payload["lat"] = lat
@@ -184,20 +297,94 @@ def aprobar_institucion(institucion_id: int, lat: float | None = None, lon: floa
 
 def update_envio_estado(envio_id: int, estado: str) -> None:
     """Admin actualiza estado de un envío."""
-    cli = _service_client()
+    cli = _admin_client()
     if cli is None:
-        raise RuntimeError("Service role no disponible.")
+        raise RuntimeError("Cliente admin no disponible.")
     cli.table("rf_envios").update({"estado": estado}).eq("envio_id", envio_id).execute()
     load_envios.clear()
 
 
 def insert_isotope(data: dict) -> dict:
     """Admin agrega un nuevo isótopo al catálogo."""
-    cli = _service_client()
+    cli = _admin_client()
     if cli is None:
-        raise RuntimeError("Service role no disponible.")
+        raise RuntimeError("Cliente admin no disponible.")
     resp = cli.table("rf_isotopes").insert(data).execute()
     if resp.data:
         load_isotopes.clear()
         return resp.data[0]
     raise RuntimeError("No se pudo agregar el isótopo.")
+
+
+# ─── Mapeo dominio→UI (funciones puras, sin Streamlit ni red) ─────────────────
+# El formato del label es la clave de join entre el selectbox y el id de la BD:
+# debe construirse SOLO aquí para que ambos lados no puedan divergir.
+
+def institucion_label(row) -> str:
+    """Label único de una institución para selectbox."""
+    region = row.get("region") if hasattr(row, "get") else None
+    return f"{row['nombre']} ({region})" if region else str(row["nombre"])
+
+
+def isotopo_label(row) -> str:
+    """Label único de un isótopo para selectbox."""
+    lbl = str(row["symbol"])
+    nombre = row.get("nombre_completo") if hasattr(row, "get") else None
+    if nombre:
+        lbl += f" — {nombre}"
+    return lbl
+
+
+def opciones_instituciones(df: pd.DataFrame) -> tuple[list[str], dict[str, int]]:
+    """(labels ordenados, {label: institucion_id}) a partir del catálogo."""
+    labels: list[str] = []
+    id_map: dict[str, int] = {}
+    if not df.empty:
+        for _, row in df.iterrows():
+            lbl = institucion_label(row)
+            labels.append(lbl)
+            id_map[lbl] = int(row["institucion_id"])
+    return labels, id_map
+
+
+def opciones_isotopos(df: pd.DataFrame) -> tuple[list[str], dict[str, int]]:
+    """(labels, {label: isotope_id}) a partir del catálogo de isótopos."""
+    labels: list[str] = []
+    id_map: dict[str, int] = {}
+    if not df.empty:
+        for _, row in df.iterrows():
+            lbl = isotopo_label(row)
+            labels.append(lbl)
+            id_map[lbl] = int(row["isotope_id"])
+    return labels, id_map
+
+
+def merge_envios_display(envios: pd.DataFrame, instituciones: pd.DataFrame,
+                         isotopes: pd.DataFrame) -> pd.DataFrame:
+    """Agrega a los envíos las columnas de despliegue: destino, symbol,
+    color_hex y radiofarmaco (symbol con fallback a isotopo_texto)."""
+    df = envios.copy()
+    if df.empty:
+        return df
+
+    if not instituciones.empty and {"institucion_id", "nombre"} <= set(instituciones.columns):
+        df = df.merge(
+            instituciones[["institucion_id", "nombre"]].rename(columns={"nombre": "destino"}),
+            left_on="destino_id", right_on="institucion_id", how="left",
+        )
+    else:
+        df["destino"] = pd.NA
+
+    if not isotopes.empty and {"isotope_id", "symbol"} <= set(isotopes.columns):
+        iso_cols = ["isotope_id", "symbol"]
+        if "color_hex" in isotopes.columns:
+            iso_cols.append("color_hex")
+        df = df.merge(isotopes[iso_cols], left_on="isotopo_id", right_on="isotope_id", how="left")
+    if "symbol" not in df.columns:
+        df["symbol"] = pd.NA
+    if "color_hex" not in df.columns:
+        df["color_hex"] = pd.NA
+
+    texto = df["isotopo_texto"] if "isotopo_texto" in df.columns else pd.Series(pd.NA, index=df.index)
+    df["radiofarmaco"] = df["symbol"].fillna(texto)
+    return df
