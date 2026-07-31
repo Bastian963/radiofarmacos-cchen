@@ -13,6 +13,7 @@ de los merges de despliegue, para que ese join viva en un solo lugar.
 import logging
 import os
 import uuid as _uuid
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import pandas as pd
@@ -193,6 +194,16 @@ def load_isotopes() -> pd.DataFrame:
         return pd.DataFrame(columns=["isotope_id", "symbol", "nombre_completo", "color_hex", "unidad_actividad"])
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_isotopes_all() -> pd.DataFrame:
+    """Catálogo completo para etiquetar envíos históricos, incluidos inactivos."""
+    try:
+        return _fetch("rf_isotopes", "isotope_id")
+    except Exception as e:
+        _log.warning("Error cargando catálogo histórico de rf_isotopes: %s", e)
+        return pd.DataFrame(columns=["isotope_id", "symbol", "nombre_completo", "color_hex", "vida_media_h"])
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def load_instituciones_aprobadas() -> pd.DataFrame:
     """Instituciones aprobadas visibles en el formulario (anon key, RLS filtra)."""
@@ -224,6 +235,16 @@ def load_envios() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def load_envios_publico() -> pd.DataFrame:
+    """Envíos sin datos identificantes, legibles con la anon key."""
+    try:
+        return _fetch("rf_envios_publico", "llegada_dt")
+    except Exception as e:
+        _log.warning("Error cargando rf_envios_publico: %s", e)
+        return pd.DataFrame()
+
+
 # ─── Escritura ────────────────────────────────────────────────────────────────
 
 def insert_envio(data: dict) -> dict:
@@ -234,20 +255,25 @@ def insert_envio(data: dict) -> dict:
     porque anon no puede leer rf_envios: un INSERT con RETURNING fallaría
     por RLS (el 42501 histórico), así que se inserta con returning=minimal.
     """
-    if _admin_via_service_role():
-        cli = _service_client()
+    try:
+        if _admin_via_service_role():
+            cli = _service_client()
+            if cli is None:
+                raise RuntimeError("Supabase no disponible.")
+            resp = cli.table("rf_envios").insert(data).execute()
+            return resp.data[0] if resp.data else {"ok": True}
+
+        cli = _client()
         if cli is None:
             raise RuntimeError("Supabase no disponible.")
-        resp = cli.table("rf_envios").insert(data).execute()
-        return resp.data[0] if resp.data else {"ok": True}
-
-    cli = _client()
-    if cli is None:
-        raise RuntimeError("Supabase no disponible.")
-    data = dict(data)
-    data.setdefault("uuid", str(_uuid.uuid4()))
-    cli.table("rf_envios").insert(data, returning="minimal").execute()
-    return {"uuid": data["uuid"]}
+        data = dict(data)
+        data.setdefault("uuid", str(_uuid.uuid4()))
+        cli.table("rf_envios").insert(data, returning="minimal").execute()
+        return {"uuid": data["uuid"]}
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError("No se pudo registrar la entrega.") from e
 
 
 def insert_institucion_nueva(data: dict) -> dict:
@@ -257,27 +283,32 @@ def insert_institucion_nueva(data: dict) -> dict:
     anon no puede leer filas no aprobadas, así que un INSERT directo no
     podría devolver el institucion_id que el formulario necesita como FK.
     """
-    if _admin_via_service_role():
-        cli = _service_client()
+    try:
+        if _admin_via_service_role():
+            cli = _service_client()
+            if cli is None:
+                raise RuntimeError("Supabase no disponible.")
+            data.setdefault("aprobada", False)
+            data.setdefault("es_origen", False)
+            resp = cli.table("rf_instituciones").insert(data).execute()
+            load_instituciones_aprobadas.clear()
+            return resp.data[0] if resp.data else {"ok": True}
+
+        cli = _client()
         if cli is None:
             raise RuntimeError("Supabase no disponible.")
-        data.setdefault("aprobada", False)
-        data.setdefault("es_origen", False)
-        resp = cli.table("rf_instituciones").insert(data).execute()
+        resp = cli.rpc("rf_proponer_institucion", {
+            "p_nombre": data.get("nombre"),
+            "p_tipo": data.get("tipo") or "hospital",
+            "p_region": data.get("region"),
+            "p_ciudad": data.get("ciudad"),
+        }).execute()
         load_instituciones_aprobadas.clear()
-        return resp.data[0] if resp.data else {"ok": True}
-
-    cli = _client()
-    if cli is None:
-        raise RuntimeError("Supabase no disponible.")
-    resp = cli.rpc("rf_proponer_institucion", {
-        "p_nombre": data.get("nombre"),
-        "p_tipo": data.get("tipo") or "hospital",
-        "p_region": data.get("region"),
-        "p_ciudad": data.get("ciudad"),
-    }).execute()
-    load_instituciones_aprobadas.clear()
-    return {"institucion_id": resp.data}
+        return {"institucion_id": resp.data}
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError("No se pudo proponer la institución.") from e
 
 
 def aprobar_institucion(institucion_id: int, lat: float | None = None, lon: float | None = None) -> None:
@@ -285,14 +316,65 @@ def aprobar_institucion(institucion_id: int, lat: float | None = None, lon: floa
     cli = _admin_client()
     if cli is None:
         raise RuntimeError("Cliente admin no disponible.")
-    payload: dict = {"aprobada": True}
+    payload: dict = {"aprobada": True, "rechazada_at": None}
     if lat is not None:
         payload["lat"] = lat
     if lon is not None:
         payload["lon"] = lon
-    cli.table("rf_instituciones").update(payload).eq("institucion_id", institucion_id).execute()
+    try:
+        cli.table("rf_instituciones").update(payload).eq("institucion_id", institucion_id).execute()
+    except Exception as e:
+        # Compatibilidad temporal mientras T8 aún no se aplica en Supabase.
+        if "rechazada_at" not in str(e):
+            raise RuntimeError("No se pudo aprobar la institución.") from e
+        payload.pop("rechazada_at", None)
+        try:
+            cli.table("rf_instituciones").update(payload).eq("institucion_id", institucion_id).execute()
+        except Exception as fallback_error:
+            raise RuntimeError("No se pudo aprobar la institución.") from fallback_error
     load_instituciones_admin.clear()
     load_instituciones_aprobadas.clear()
+
+
+def rechazar_institucion(institucion_id: int) -> None:
+    """Quita una propuesta de la cola sin borrar la fila referenciada por FK."""
+    cli = _admin_client()
+    if cli is None:
+        raise RuntimeError("Cliente admin no disponible.")
+    payload = {"aprobada": False, "rechazada_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        cli.table("rf_instituciones").update(payload).eq("institucion_id", institucion_id).execute()
+    except Exception as e:
+        raise RuntimeError("No se pudo rechazar la institución; aplica primero la migración T8.") from e
+    load_instituciones_admin.clear()
+
+
+def consultar_envio(codigo: str, lote: str) -> dict | None:
+    """Consulta pública por código + lote. None si no hay coincidencia."""
+    cli = _client()
+    if cli is None:
+        raise RuntimeError("Supabase no disponible.")
+    try:
+        resp = cli.rpc("rf_consultar_envio", {"p_codigo": codigo, "p_lote": lote}).execute()
+    except Exception as e:
+        raise RuntimeError("Consulta pública no habilitada todavía.") from e
+    filas = list(resp.data or [])
+    return filas[0] if filas else None
+
+
+def existe_envio_reciente(lote: str, destino_id: int) -> bool:
+    """Guardia no bloqueante para duplicados del mismo destino en 24 horas."""
+    cli = _client()
+    if cli is None:
+        return False
+    try:
+        resp = cli.rpc(
+            "rf_existe_envio", {"p_lote": lote, "p_destino_id": int(destino_id)}
+        ).execute()
+        return bool(resp.data)
+    except Exception as e:
+        _log.warning("Chequeo de duplicado falló: %s", e)
+        return False
 
 
 def update_envio_estado(envio_id: int, estado: str) -> None:
@@ -300,7 +382,10 @@ def update_envio_estado(envio_id: int, estado: str) -> None:
     cli = _admin_client()
     if cli is None:
         raise RuntimeError("Cliente admin no disponible.")
-    cli.table("rf_envios").update({"estado": estado}).eq("envio_id", envio_id).execute()
+    try:
+        cli.table("rf_envios").update({"estado": estado}).eq("envio_id", envio_id).execute()
+    except Exception as e:
+        raise RuntimeError("No se pudo actualizar el estado del envío.") from e
     load_envios.clear()
 
 
@@ -309,11 +394,28 @@ def insert_isotope(data: dict) -> dict:
     cli = _admin_client()
     if cli is None:
         raise RuntimeError("Cliente admin no disponible.")
-    resp = cli.table("rf_isotopes").insert(data).execute()
+    try:
+        resp = cli.table("rf_isotopes").insert(data).execute()
+    except Exception as e:
+        raise RuntimeError("No se pudo agregar el isótopo.") from e
     if resp.data:
         load_isotopes.clear()
         return resp.data[0]
     raise RuntimeError("No se pudo agregar el isótopo.")
+
+
+def prep_envios(envios: pd.DataFrame) -> pd.DataFrame:
+    """Copia y normaliza fechas/números sin mutar el DataFrame de entrada."""
+    df = envios.copy()
+    for col in ("llegada_dt", "salida_dt", "actividad_ref_dt", "created_at"):
+        if col in df:
+            df[col] = pd.to_datetime(df[col], utc=True, errors="coerce")
+    for col in ("actividad_mbq", "temperatura_c"):
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    if "llegada_dt" in df:
+        df["fecha"] = df["llegada_dt"].dt.tz_convert("America/Santiago").dt.date
+    return df
 
 
 # ─── Mapeo dominio→UI (funciones puras, sin Streamlit ni red) ─────────────────

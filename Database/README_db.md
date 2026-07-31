@@ -1,33 +1,33 @@
-# Base de Datos — Radiofarmacos CCHEN
+# Base de datos — Radiofarmacia CCHEN
 
-## Aplicar en Supabase
+Aplicar scripts únicamente en el proyecto Supabase `uhoeftavcvuzcqhukshi`.
 
-1. Ir a **Supabase Dashboard → SQL Editor**
-2. Ejecutar en orden:
-   - `schema_radiofarmacia.sql` — crea las 3 tablas `rf_*` y políticas RLS
-   - `seed_isotopes.sql` — carga isótopos iniciales
-   - `seed_instituciones.sql` — carga CCHEN + hospitales principales
+## Orden de aplicación
 
-## Tablas
+Para una instalación nueva:
 
-| Tabla | Descripción | RLS INSERT | RLS SELECT |
-|-------|-------------|-----------|-----------|
-| `rf_isotopes` | Catálogo de isótopos | solo auth | público |
-| `rf_instituciones` | Hospitales y clínicas | público (conductores proponen) | público (solo aprobadas) |
-| `rf_envios` | Entregas registradas | público (formulario) | solo auth (admin) |
+1. `schema_radiofarmacia.sql`
+2. `seed_instituciones.sql`
+3. `migrate_auth_admins.sql`
+4. `migrate_2026_08_rediseno.sql`
+5. `seed_isotopes_cchen.sql`
 
-## Columna `aprobada` en `rf_instituciones`
+En una base existente se omite el schema inicial y se aplican las migraciones pendientes en ese mismo orden. `migrate_auth_admins.sql` es segura mientras `admin_via_service_role=true`; el corte a sesiones Auth + RLS queda fuera del rediseño actual.
 
-Las instituciones nuevas que agregan los conductores llegan con `aprobada=FALSE` y no aparecen en el dropdown hasta que un admin las apruebe desde el panel de administración.
+## Catálogo CCHEN
 
-## Agregar isótopos o instituciones
+Los productos activos son Tc-99m, I-131 y F-18. `seed_isotopes_cchen.sql` desactiva los demás con `activo=FALSE`; nunca elimina filas porque los envíos históricos conservan la FK.
 
-Desde la interfaz admin de la app (`?view=admin`) o directamente en Supabase SQL Editor con:
+## Trazabilidad pública
 
-```sql
-INSERT INTO rf_isotopes (symbol, nombre_completo, vida_media_h, unidad_actividad, color_hex)
-VALUES ('Ho-166', 'DOTMP de Holmio-166', 26.8, 'MBq', '#8B4513');
+- `rf_envios_publico` permite estadísticas agregadas sin exponer conductor, lote, observaciones, temperatura ni receptor.
+- `rf_consultar_envio(código, lote)` exige el lote como segundo factor y retorna una sola coincidencia sin datos del conductor.
+- `rf_existe_envio(lote, destino)` solo retorna un booleano para evitar registros duplicados en 24 horas.
 
-INSERT INTO rf_instituciones (nombre, tipo, region, ciudad, lat, lon, aprobada)
-VALUES ('Hospital Regional Rancagua', 'hospital', "O'Higgins", 'Rancagua', -34.1703, -70.7406, TRUE);
-```
+Las funciones usan `SECURITY DEFINER`, un `search_path` fijo y permisos explícitos. La vista con derechos del propietario es deliberada: permite lectura anónima de las columnas no identificantes sin conceder `SELECT` sobre `rf_envios`.
+
+## Instituciones
+
+Las propuestas nacen con `aprobada=FALSE`. `rechazada_at` las quita de la cola sin borrar una fila que puede estar referenciada por un envío; aprobar limpia esa marca.
+
+Después de aplicar, validar con la anon key que la vista y ambas RPC funcionan y ejecutar los asesores de Supabase. El aviso esperado por `security_invoker=false` debe revisarse como excepción documentada.

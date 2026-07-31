@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import data_loader as dl
-from views.form_conductor import _validar_paso2, PLACEHOLDER_INST, OPCION_NUEVA_INST
+from views.form_rules import OPCION_NUEVA_INST, PLACEHOLDER_INST, validar_entrega
 
 
 @pytest.fixture
@@ -77,12 +77,24 @@ def test_merge_envios_display_envios_vacio(instituciones, isotopes):
 
 
 def test_validar_paso2():
-    assert _validar_paso2(PLACEHOLDER_INST, None, "") == [
+    assert validar_entrega(PLACEHOLDER_INST, None, "", "Tc-99m", "") == [
         "Selecciona la institución destino.",
         "El número de lote es requerido.",
     ]
-    assert _validar_paso2(OPCION_NUEVA_INST, None, "L-1") == [
+    assert validar_entrega(OPCION_NUEVA_INST, None, "L-1", "Tc-99m", "") == [
         "Agrega la institución antes de continuar.",
     ]
-    assert _validar_paso2(OPCION_NUEVA_INST, 5, "L-1") == []
-    assert _validar_paso2("Hospital San Juan (Metropolitana)", None, "L-1") == []
+    assert validar_entrega(OPCION_NUEVA_INST, 5, "L-1", "Tc-99m", "") == []
+    assert validar_entrega("Hospital San Juan (Metropolitana)", None, "L-1", "Tc-99m", "") == []
+
+
+def test_prep_envios_no_muta_entrada():
+    original = pd.DataFrame({
+        "llegada_dt": ["2026-07-31T12:00:00Z"],
+        "actividad_mbq": ["123.4"],
+    })
+    copia = original.copy(deep=True)
+    result = dl.prep_envios(original)
+    pd.testing.assert_frame_equal(original, copia)
+    assert pd.api.types.is_datetime64_any_dtype(result["llegada_dt"])
+    assert result["actividad_mbq"].iloc[0] == 123.4

@@ -66,7 +66,7 @@ def require_admin_login() -> bool:
 
     st.markdown(
         "<div style='max-width:420px;margin:60px auto 0'>"
-        "<h2 style='color:#003B6F;margin-bottom:4px'>Panel de Administración</h2>"
+        "<h2 style='color:#0A3D67;margin-bottom:4px'>Panel de Administración</h2>"
         "<p style='color:#64748B;font-size:0.9rem'>Seguimiento de Radiofarmacos · CCHEN</p>"
         "</div>",
         unsafe_allow_html=True,
@@ -75,7 +75,7 @@ def require_admin_login() -> bool:
     with st.form("rf_admin_login", clear_on_submit=True):
         username = st.text_input("Usuario")
         password = st.text_input("Contraseña", type="password")
-        submitted = st.form_submit_button("Ingresar", use_container_width=True)
+        submitted = st.form_submit_button("Ingresar", width="stretch")
 
     if submitted:
         users = _get_users()
