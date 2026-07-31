@@ -8,7 +8,7 @@ from ui.tokens import BLUE, NAVY, RED
 _CSS = f"""
 <style>
 header[data-testid="stHeader"] {{
-  background:{NAVY}!important; height:3.6rem!important; position:relative;
+  background:{NAVY}!important; height:4rem!important; position:relative;
 }}
 header[data-testid="stHeader"]::after {{
   content:""; position:absolute; left:0; right:0; bottom:0; height:3px;
@@ -17,6 +17,16 @@ header[data-testid="stHeader"]::after {{
 header[data-testid="stHeader"] [data-testid="stTopNavSection"] :is(a,button) {{
   color:#FFF!important; font-size:1.08rem!important; font-weight:800!important;
   letter-spacing:.01em;
+}}
+header[data-testid="stHeader"] [data-testid="stTopNavSection"] {{
+  color:#FFF!important; font-size:1.2rem!important; font-weight:800!important;
+  letter-spacing:.01em; text-shadow:0 1px 2px rgba(0,0,0,.22);
+}}
+header[data-testid="stHeader"] [data-testid="stTopNavSection"] > span {{
+  color:#FFF!important; font-size:inherit!important; font-weight:inherit!important;
+}}
+header[data-testid="stHeader"] [data-testid="stTopNavSection"] svg {{
+  color:#FFF!important; fill:#FFF!important;
 }}
 header[data-testid="stHeader"] [data-testid="stTopNavSection"] :is(a,button) :is(p,span) {{
   color:inherit!important; font-size:inherit!important; font-weight:inherit!important;
