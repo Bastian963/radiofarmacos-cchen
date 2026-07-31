@@ -14,6 +14,7 @@ dl.load_isotopes=lambda: pd.DataFrame([{
     "isotope_id": 10, "symbol": "Tc-99m", "nombre_completo": "Tecnecio-99m",
     "vida_media_h": 6.02, "color_hex": "#0F69B4",
 }])
+dl.rediseno_db_habilitado=lambda: True
 dl.existe_envio_reciente=lambda lote,destino: False
 dl.insert_envio=lambda payload: {"uuid":"1a2b3c4d-0000-0000-0000-000000000000"}
 form_conductor.render()

@@ -245,6 +245,19 @@ def load_envios_publico() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def rediseno_db_habilitado() -> bool:
+    """Comprueba la migración T8 sin exponer datos ni bloquear la app."""
+    cli = _client()
+    if cli is None:
+        return False
+    try:
+        cli.table("rf_envios_publico").select("envio_id").limit(1).execute()
+        return True
+    except Exception:
+        return False
+
+
 # ─── Escritura ────────────────────────────────────────────────────────────────
 
 def insert_envio(data: dict) -> dict:

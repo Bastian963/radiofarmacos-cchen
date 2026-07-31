@@ -37,10 +37,13 @@ def render() -> None:
     if instituciones.empty:
         st.info("No hay instituciones disponibles o no se pudo acceder a Supabase.")
     else:
+        db_ready = "rechazada_at" in instituciones.columns
         rechazada = instituciones.get("rechazada_at", pd.Series(pd.NaT, index=instituciones.index)).notna()
         aprobada = instituciones.get("aprobada", pd.Series(False, index=instituciones.index)).fillna(False)
         pendientes = instituciones[(~aprobada) & (~rechazada)]
         ui.sec(f"Propuestas pendientes ({len(pendientes)})")
+        if not db_ready:
+            st.info("El rechazo quedará habilitado cuando se aplique la migración T8 en Supabase.")
         approved_names = {_norm(v) for v in instituciones.loc[aprobada, "nombre"]}
         if pendientes.empty:
             st.success("No hay instituciones pendientes.")
@@ -64,7 +67,7 @@ def render() -> None:
                         except RuntimeError as exc:
                             st.error(str(exc))
                 with reject:
-                    if st.button("Rechazar", width="stretch", key=f"reject-{row['institucion_id']}"):
+                    if st.button("Rechazar", width="stretch", key=f"reject-{row['institucion_id']}", disabled=not db_ready):
                         try:
                             dl.rechazar_institucion(int(row["institucion_id"]))
                             st.rerun()

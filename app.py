@@ -80,7 +80,7 @@ if is_admin:
     _PAGE_TARGETS["admin"] = navigation[nav.GRUPO_ADMIN][0]
 else:
     acceso = st.Page(
-        _make_access_fn(), title="Acceso", url_path=nav.ACCESO_SLUG,
+        _make_access_fn(), title="Admin", url_path=nav.ACCESO_SLUG,
         icon=":material/lock:"
     )
     navigation[nav.GRUPO_ADMIN] = [acceso]

@@ -1,7 +1,7 @@
 """Registro puro de páginas y permisos de navegación."""
 
 GRUPO_PUBLICO = "Conductores"
-GRUPO_ADMIN = "Administración"
+GRUPO_ADMIN = "Admin"
 
 SECTIONS = {
     "Registrar entrega": ("form_conductor", "registrar", GRUPO_PUBLICO, "centered", ":material/local_shipping:"),

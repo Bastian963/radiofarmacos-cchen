@@ -18,4 +18,4 @@ Rutas principales:
 
 Nunca crear un directorio `pages/` en la raíz. Streamlit lo interpreta como su router multipágina heredado, incluso si solo contiene `__pycache__`, y puede reemplazar la navegación declarada en `app.py` por páginas fantasma. Las páginas de esta aplicación viven en `views/`.
 
-Los secretos reales viven fuera del repositorio en `/home/bastin/.config/cchen/radiofarmacia.secrets.toml`, según `.streamlit/config.toml`.
+En local, los secretos viven fuera del repositorio en `/home/bastin/.config/cchen/radiofarmacia.secrets.toml`. En Community Cloud se cargan desde su consola de secretos, que aporta `.streamlit/secrets.toml`; ambos destinos están declarados en `.streamlit/config.toml` y el archivo cloud nunca se versiona.

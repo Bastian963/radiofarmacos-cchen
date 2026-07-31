@@ -134,10 +134,13 @@ def _confirmation(payload: dict, instituciones: pd.DataFrame, isotopes: pd.DataF
         if not row.empty:
             producto = str(row.iloc[0]["symbol"])
     referencia = str(payload.get("uuid", ""))[:8].upper() or str(payload.get("envio_id", "S/N"))
-    ui.recibo(referencia, [
+    filas = [
         ("Destino", destino), ("Radiofármaco", producto),
-        ("Lote", payload.get("lote_numero", "")), ("Recibe", payload.get("nombre_receptor", "")),
-    ])
+        ("Lote", payload.get("lote_numero", "")),
+    ]
+    if payload.get("nombre_receptor"):
+        filas.append(("Recibe", payload["nombre_receptor"]))
+    ui.recibo(referencia, filas)
     st.info("Para consultar esta entrega necesitarás el código y el número de lote.")
     if CONSULTA_PAGE is not None:
         st.page_link(CONSULTA_PAGE, label="Consultar esta entrega", icon=":material/search:")
@@ -243,14 +246,17 @@ def _step_delivery(instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None:
         st.rerun()
 
 
-def _step_reception(instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None:
+def _step_reception(instituciones: pd.DataFrame, isotopes: pd.DataFrame, db_ready: bool) -> None:
     ui.stepper(2, 2, "Recepción")
     condicion = st.radio(
         "Estado del embalaje *", ["OK", "Revisar", "Dañado"],
         horizontal=True, key="rf_form_condicion",
     )
-    st.text_input("Nombre de quien recibe *", key="rf_form_receptor")
-    st.text_input("Cargo de quien recibe *", key="rf_form_cargo_receptor")
+    if db_ready:
+        st.text_input("Nombre de quien recibe *", key="rf_form_receptor")
+        st.text_input("Cargo de quien recibe *", key="rf_form_cargo_receptor")
+    else:
+        st.info("La identificación del receptor se habilitará al completar la actualización de la base de datos.")
     st.number_input("Temperatura (°C) — opcional", min_value=-30.0, max_value=60.0,
                     step=.5, value=None, key="rf_form_temp")
     st.text_area("Observaciones — opcional", height=80, key="rf_form_obs")
@@ -288,7 +294,7 @@ def _step_reception(instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None
         return
     receptor = st.session_state.get("rf_form_receptor", "").strip()
     cargo = st.session_state.get("rf_form_cargo_receptor", "").strip()
-    if not receptor or not cargo:
+    if db_ready and (not receptor or not cargo):
         st.error("Indica el nombre y cargo de quien recibe.")
         return
     destino = _destino_id(instituciones)
@@ -319,7 +325,9 @@ def _step_reception(instituciones: pd.DataFrame, isotopes: pd.DataFrame) -> None
         condicion_embalaje=condicion_map.get(condicion, "ok"),
         temperatura_c=st.session_state.get("rf_form_temp"),
         observaciones=st.session_state.get("rf_form_obs", "").strip() or None,
-        estado="entregado", nombre_receptor=receptor, cargo_receptor=cargo,
+        estado="entregado",
+        nombre_receptor=receptor if db_ready else None,
+        cargo_receptor=cargo if db_ready else None,
     )
     _guardar_payload(payload)
 
@@ -328,6 +336,7 @@ def render() -> None:
     with st.container(key="rf_movil", width=520):
         instituciones = dl.load_instituciones_aprobadas()
         isotopes = dl.load_isotopes()
+        db_ready = dl.rediseno_db_habilitado()
         if "rf_submitted_envio" in st.session_state:
             _confirmation(st.session_state["rf_submitted_envio"], instituciones, isotopes)
             return
@@ -336,4 +345,4 @@ def render() -> None:
         if st.session_state.get("rf_step", 1) == 1:
             _step_delivery(instituciones, isotopes)
         else:
-            _step_reception(instituciones, isotopes)
+            _step_reception(instituciones, isotopes, db_ready)

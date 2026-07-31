@@ -18,7 +18,10 @@ PROTECTED_HASHES = {
 def test_paleta_config_y_guardas_estructurales():
     config = tomllib.loads(Path(".streamlit/config.toml").read_text())
     assert PALETTE == config["theme"]["chartCategoricalColors"]
-    assert config["secrets"]["files"] == ["/home/bastin/.config/cchen/radiofarmacia.secrets.toml"]
+    assert config["secrets"]["files"] == [
+        "/home/bastin/.config/cchen/radiofarmacia.secrets.toml",
+        ".streamlit/secrets.toml",
+    ]
     assert not Path("pages").exists()
 
 
