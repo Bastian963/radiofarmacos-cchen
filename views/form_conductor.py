@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 
-from components.mobile_css import inject_mobile_css
 import data_loader as dl
 
 TZ = ZoneInfo("America/Santiago")
@@ -174,7 +173,6 @@ def _confirmation_screen(envio: dict, instituciones_df, isotopes_df) -> None:
 
 
 def render() -> None:
-    inject_mobile_css()
 
     if "rf_submitted_envio" in st.session_state:
         _header()

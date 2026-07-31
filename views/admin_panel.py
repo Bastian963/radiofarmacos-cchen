@@ -13,8 +13,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import data_loader as dl
-from components.auth import admin_logout, admin_name
-from components.chile_map import render_choropleth, render_marker_map
+from auth import admin_logout, admin_name
+from ui.maps import render_choropleth, render_marker_map
 
 # ── Paleta pastel ──────────────────────────────────────────────────────────────
 P_BLUE    = "#90CDF4"

@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import data_loader as dl
-from pages.form import _validar_paso2, PLACEHOLDER_INST, OPCION_NUEVA_INST
+from views.form_conductor import _validar_paso2, PLACEHOLDER_INST, OPCION_NUEVA_INST
 
 
 @pytest.fixture

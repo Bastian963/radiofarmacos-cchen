@@ -17,11 +17,11 @@ st.set_page_config(
 view = st.query_params.get("view", "form")
 
 if view == "admin":
-    from components.auth import require_admin_login
+    from auth import require_admin_login
     if require_admin_login():
-        from pages.admin import render
+        from views.admin_panel import render
         render()
 else:
     # Cualquier view desconocido cae en el formulario
-    from pages.form import render
+    from views.form_conductor import render
     render()
