@@ -72,8 +72,11 @@ def _quality(df: pd.DataFrame, instituciones: pd.DataFrame) -> None:
     ]), hide_index=True, width="stretch")
 
 
-def _dashboard_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
+def _dashboard_data(use_demo: bool = False) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
     """Carga datos reales o un fallback sintético completo para analítica."""
+    if use_demo:
+        envios, instituciones, isotopos = demo_data.dashboard_sintetico()
+        return envios, instituciones, isotopos, True
     raw = dl.load_envios()
     if raw.empty:
         envios, instituciones, isotopos = demo_data.dashboard_sintetico()
@@ -85,10 +88,23 @@ def render() -> None:
     if not require_admin_login():
         return
     ui.page_header("Panel de distribución", "Operación y trazabilidad de Radiofarmacia CCHEN")
-    raw, instituciones, isotopes, demo_mode = _dashboard_data()
+    source = st.segmented_control(
+        "Fuente de datos",
+        ["Demostración", "Supabase"],
+        default="Demostración",
+        key="rf_admin_data_source_v2",
+        width="stretch",
+    )
+    requested_demo = source != "Supabase"
+    raw, instituciones, isotopes, demo_mode = _dashboard_data(use_demo=requested_demo)
     if demo_mode:
+        reason = (
+            "Seleccionaste la fuente Demostración."
+            if requested_demo
+            else "Supabase no entregó envíos y se activó la demostración automáticamente."
+        )
         st.warning(
-            "MODO DEMOSTRACIÓN · Este panel administrativo está usando datos sintéticos. "
+            f"MODO DEMOSTRACIÓN · {reason} Este panel administrativo está usando datos sintéticos. "
             "No representan entregas reales y las acciones de edición están deshabilitadas."
         )
     envios = dl.prep_envios(raw)
