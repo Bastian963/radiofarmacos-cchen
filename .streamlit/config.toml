@@ -1,11 +1,63 @@
+# PRIMERO: local usa la ruta externa; Community Cloud aporta el segundo archivo.
+[secrets]
+files = ["/home/bastin/.config/cchen/radiofarmacia.secrets.toml", ".streamlit/secrets.toml"]
+
 [theme]
 base = "light"
-primaryColor = "#003B6F"
-backgroundColor = "#F8FAFC"
+primaryColor = "#0F69B4"
+backgroundColor = "#EDF1F7"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#0F172A"
-font = "sans serif"
+textColor = "#1F2937"
+linkColor = "#0F69B4"
+borderColor = "#E4E9F0"
+dataframeBorderColor = "#E4E9F0"
+dataframeHeaderBackgroundColor = "#EEF3F8"
+showWidgetBorder = true
+baseRadius = "10px"
+buttonRadius = "6px"
+font = "gobCL, system-ui, sans-serif"
+headingFont = "gobCL, system-ui, sans-serif"
+codeFont = "ui-monospace, monospace"
+headingFontSizes = ["2.0rem", "1.2rem", "0.98rem"]
+headingFontWeights = [800, 700, 700]
+chartCategoricalColors = ["#0F69B4", "#0F766E", "#C88A04", "#7B2D8B", "#2E86C1", "#1E9E62", "#C0603A", "#667085"]
+chartSequentialColors = ["#F0F6FF", "#DCEAFB", "#C3DBF6", "#A5C9F0", "#82B4E8", "#5C9BDD", "#3A80CE", "#1F69B8", "#12539B", "#0A3D67"]
+redColor = "#EB3C46"
+greenColor = "#1E9E62"
+yellowColor = "#C88A04"
+blueColor = "#0F69B4"
+grayColor = "#667085"
+violetColor = "#7B2D8B"
+orangeColor = "#C0603A"
+
+[[theme.fontFaces]]
+family = "gobCL"
+url = "app/static/fonts/gobCL_Light.woff2"
+weight = "300"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "gobCL"
+url = "app/static/fonts/gobCL_Regular.woff2"
+weight = "400"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "gobCL"
+url = "app/static/fonts/gobCL_Bold.woff2"
+weight = "700"
+style = "normal"
+
+[[theme.fontFaces]]
+family = "gobCL"
+url = "app/static/fonts/gobCL_Heavy.woff2"
+weight = "800"
+style = "normal"
 
 [server]
 headless = true
 maxUploadSize = 5
+enableStaticServing = true
+
+[client]
+toolbarMode = "viewer"
