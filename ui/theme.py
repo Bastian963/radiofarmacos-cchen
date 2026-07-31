@@ -14,14 +14,22 @@ header[data-testid="stHeader"]::after {{
   content:""; position:absolute; left:0; right:0; bottom:0; height:3px;
   background:linear-gradient(90deg,{BLUE} 0 33%,#FFF 33% 66%,{RED} 66% 100%);
 }}
-header[data-testid="stHeader"] [data-testid="stTopNavSection"] a {{
-  color:#FFF!important; font-weight:700;
+header[data-testid="stHeader"] [data-testid="stTopNavSection"] :is(a,button) {{
+  color:#FFF!important; font-size:1.08rem!important; font-weight:800!important;
+  letter-spacing:.01em;
+}}
+header[data-testid="stHeader"] [data-testid="stTopNavSection"] :is(a,button) :is(p,span) {{
+  color:inherit!important; font-size:inherit!important; font-weight:inherit!important;
 }}
 header[data-testid="stHeader"] [data-testid="stTopNavSection"] a[aria-current="page"] {{
   border-bottom:2px solid #FFF;
 }}
 header[data-testid="stHeader"] [data-testid="stToolbar"] svg {{ fill:rgba(255,255,255,.9); }}
 [data-testid="stTopNavPopover"] {{ background:{NAVY}!important; }}
+[data-testid="stTopNavPopover"] :is(a,button),
+[data-testid="stTopNavPopover"] :is(a,button) :is(p,span) {{
+  color:#FFF!important; font-size:1.05rem!important; font-weight:800!important;
+}}
 h1 {{ color:{NAVY}!important; }}
 [data-testid="stMetric"] {{
   display:flex; flex-direction:column; gap:.3rem; border-top:4px solid var(--kpi-accent,{BLUE});
