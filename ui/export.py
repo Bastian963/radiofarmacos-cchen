@@ -12,11 +12,26 @@ def make_csv(df: pd.DataFrame) -> bytes:
     return df.to_csv(index=False).encode("utf-8-sig")
 
 
+def _excel_safe(df: pd.DataFrame) -> pd.DataFrame:
+    """Convierte timestamps con zona a hora chilena naive, como exige Excel."""
+    result = df.copy()
+    for column in result.columns:
+        if isinstance(result[column].dtype, pd.DatetimeTZDtype):
+            result[column] = result[column].dt.tz_convert("America/Santiago").dt.tz_localize(None)
+        elif result[column].dtype == "object":
+            result[column] = result[column].map(
+                lambda value: value.tz_convert("America/Santiago").tz_localize(None)
+                if isinstance(value, pd.Timestamp) and value.tzinfo is not None
+                else value
+            )
+    return result
+
+
 def make_xlsx(df: pd.DataFrame, sheet_name: str = "Datos") -> bytes:
     output = BytesIO()
     safe_name = (sheet_name or "Datos")[:31]
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, sheet_name=safe_name, index=False)
+        _excel_safe(df).to_excel(writer, sheet_name=safe_name, index=False)
     return output.getvalue()
 
 

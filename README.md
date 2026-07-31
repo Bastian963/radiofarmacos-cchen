@@ -18,6 +18,8 @@ Cuando la vista pública de Supabase todavía no está disponible o no contiene
 envíos, `/panel` usa un conjunto local de datos sintéticos para mantener visible
 el dashboard. La interfaz y las descargas los identifican expresamente como
 datos de demostración; no se insertan en Supabase ni se mezclan con datos reales.
+El mismo fallback mantiene visible la analítica de `/admin` cuando no hay envíos
+accesibles, pero deshabilita cualquier acción de edición mientras está activo.
 
 ## Regla estructural importante
 

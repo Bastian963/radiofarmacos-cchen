@@ -2,6 +2,7 @@ import pandas as pd
 
 import demo_data
 import domain
+from views import admin_panel
 
 
 def test_dashboard_sintetico_es_completo_y_no_identificante():
@@ -25,3 +26,14 @@ def test_dashboard_sintetico_alimenta_metricas_y_cobertura():
     assert preparados["transito_h"].notna().all()
     assert preparados["actividad_llegada_mbq"].notna().all()
     assert (cobertura["n_envios"] > 0).sum() == 16
+
+
+def test_admin_usa_fallback_sintetico_si_no_hay_envios(monkeypatch):
+    monkeypatch.setattr(admin_panel.dl, "load_envios", lambda: pd.DataFrame())
+
+    envios, instituciones, isotopos, demo_mode = admin_panel._dashboard_data()
+
+    assert demo_mode is True
+    assert len(envios) == 128
+    assert len(instituciones) == 17
+    assert set(isotopos["symbol"]) == set(domain.PRODUCTOS_CCHEN)
