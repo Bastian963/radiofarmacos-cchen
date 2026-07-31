@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 import data_loader as dl
+import demo_data
 import domain
 from ui import charts
 from ui import components as ui
@@ -29,11 +30,16 @@ def _periodo(df: pd.DataFrame) -> pd.DataFrame:
 def render() -> None:
     ui.page_header("Distribución de radiofármacos", "Centro Chileno de Energía Nuclear")
     raw = dl.load_envios_publico()
+    demo_mode = raw.empty
     if raw.empty:
-        st.info("No hay datos públicos disponibles o la migración pública aún no ha sido aplicada.")
-        return
-    instituciones = dl.load_instituciones_aprobadas()
-    isotopes = dl.load_isotopes_all()
+        raw, instituciones, isotopes = demo_data.dashboard_sintetico()
+        st.warning(
+            "MODO DEMOSTRACIÓN · Todos los datos de este panel son sintéticos y "
+            "se muestran únicamente para probar la visualización. No representan entregas reales."
+        )
+    else:
+        instituciones = dl.load_instituciones_aprobadas()
+        isotopes = dl.load_isotopes_all()
     envios = dl.prep_envios(raw)
     envios = dl.merge_envios_display(envios, instituciones, isotopes)
     if not instituciones.empty:
@@ -81,5 +87,8 @@ def render() -> None:
         entregas=("envio_id", "size"), actividad_mbq=("actividad_mbq", "sum"),
         transito_medio_h=("transito_h", "mean"),
     ).reset_index().rename(columns={"destino": "institucion"})
+    if demo_mode:
+        tabla["origen_datos"] = "Sintético — demostración"
     st.dataframe(tabla, hide_index=True, width="stretch")
-    export.download_row(tabla, f"distribucion_radiofarmacos_{dt.date.today()}", "publico", sheet_name="Distribución")
+    filename = "distribucion_sintetica" if demo_mode else "distribucion_radiofarmacos"
+    export.download_row(tabla, f"{filename}_{dt.date.today()}", "publico", sheet_name="Distribución")

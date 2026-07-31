@@ -8,11 +8,16 @@ streamlit run app.py --server.port 8502
 
 Rutas principales:
 
-- `/` o `/registrar`: registro móvil de entregas.
+- `/` o `/registrar`: registro móvil de entregas y página de inicio predeterminada.
 - `/consulta`: consulta pública por código y lote.
 - `/panel`: estadísticas públicas.
 - `/admin`: acceso y panel administrativo.
 - `/gestion`: gestión administrativa autenticada.
+
+Cuando la vista pública de Supabase todavía no está disponible o no contiene
+envíos, `/panel` usa un conjunto local de datos sintéticos para mantener visible
+el dashboard. La interfaz y las descargas los identifican expresamente como
+datos de demostración; no se insertan en Supabase ni se mezclan con datos reales.
 
 ## Regla estructural importante
 
