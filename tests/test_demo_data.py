@@ -37,3 +37,17 @@ def test_admin_usa_fallback_sintetico_si_no_hay_envios(monkeypatch):
     assert len(envios) == 128
     assert len(instituciones) == 17
     assert set(isotopos["symbol"]) == set(domain.PRODUCTOS_CCHEN)
+
+
+def test_admin_demo_explicito_no_consulta_supabase(monkeypatch):
+    def unexpected_call():
+        raise AssertionError("El modo demostración no debe consultar envíos reales")
+
+    monkeypatch.setattr(admin_panel.dl, "load_envios", unexpected_call)
+
+    envios, instituciones, isotopos, demo_mode = admin_panel._dashboard_data(use_demo=True)
+
+    assert demo_mode is True
+    assert len(envios) == 128
+    assert len(instituciones) == 17
+    assert len(isotopos) == 3
