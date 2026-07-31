@@ -9,6 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 import data_loader as dl
+import demo_data
 import domain
 from auth import require_admin_login
 from ui import charts
@@ -71,16 +72,25 @@ def _quality(df: pd.DataFrame, instituciones: pd.DataFrame) -> None:
     ]), hide_index=True, width="stretch")
 
 
+def _dashboard_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
+    """Carga datos reales o un fallback sintético completo para analítica."""
+    raw = dl.load_envios()
+    if raw.empty:
+        envios, instituciones, isotopos = demo_data.dashboard_sintetico()
+        return envios, instituciones, isotopos, True
+    return raw, dl.load_instituciones_admin(), dl.load_isotopes_all(), False
+
+
 def render() -> None:
     if not require_admin_login():
         return
     ui.page_header("Panel de distribución", "Operación y trazabilidad de Radiofarmacia CCHEN")
-    raw = dl.load_envios()
-    instituciones = dl.load_instituciones_admin()
-    isotopes = dl.load_isotopes_all()
-    if raw.empty:
-        st.info("No hay envíos disponibles o no se pudo acceder a Supabase.")
-        return
+    raw, instituciones, isotopes, demo_mode = _dashboard_data()
+    if demo_mode:
+        st.warning(
+            "MODO DEMOSTRACIÓN · Este panel administrativo está usando datos sintéticos. "
+            "No representan entregas reales y las acciones de edición están deshabilitadas."
+        )
     envios = dl.prep_envios(raw)
     envios = dl.merge_envios_display(envios, instituciones, isotopes)
     if not instituciones.empty:
@@ -147,16 +157,23 @@ def render() -> None:
     st.dataframe(recent[feed_cols], hide_index=True, width="stretch")
 
     ui.sec("Registro completo")
-    st.dataframe(filtered, hide_index=True, width="stretch", height=420)
-    export.download_row(filtered, f"radiofarmacos_{dt.date.today()}", "admin", sheet_name="Envíos")
-    with st.popover("Cambiar estado", icon=":material/edit_note:"):
-        envio_id = st.selectbox("Envío", filtered.get("envio_id", pd.Series(dtype=int)).tolist())
-        estado = st.selectbox("Estado", ["entregado", "incidente", "cancelado"])
-        if st.button("Guardar estado", type="primary", width="stretch"):
-            try:
-                dl.update_envio_estado(int(envio_id), estado)
-                st.success("Estado actualizado.")
-                st.rerun()
-            except RuntimeError as exc:
-                st.error(str(exc))
+    registro = filtered.copy()
+    if demo_mode:
+        registro["origen_datos"] = "Sintético — demostración"
+    st.dataframe(registro, hide_index=True, width="stretch", height=420)
+    filename = "radiofarmacos_admin_sintetico" if demo_mode else "radiofarmacos"
+    export.download_row(registro, f"{filename}_{dt.date.today()}", "admin", sheet_name="Envíos")
+    if demo_mode:
+        st.info("La edición de estados se habilitará automáticamente cuando existan envíos reales en Supabase.")
+    else:
+        with st.popover("Cambiar estado", icon=":material/edit_note:"):
+            envio_id = st.selectbox("Envío", filtered.get("envio_id", pd.Series(dtype=int)).tolist())
+            estado = st.selectbox("Estado", ["entregado", "incidente", "cancelado"])
+            if st.button("Guardar estado", type="primary", width="stretch"):
+                try:
+                    dl.update_envio_estado(int(envio_id), estado)
+                    st.success("Estado actualizado.")
+                    st.rerun()
+                except RuntimeError as exc:
+                    st.error(str(exc))
     _quality(filtered, instituciones)
